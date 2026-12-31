@@ -87,6 +87,22 @@ impl App {
         self.bar_text().map(|t| (t, Tone::Normal))
     }
 
+    /// Snipaste-style transient top-left zoom HUD text while in annotation mode.
+    fn annotate_zoom_hud(&self) -> Option<String> {
+        if !self
+            .tool
+            .as_ref()
+            .is_some_and(super::tools::Tool::is_annotate)
+            || self.error.is_some()
+            || self.pic.is_none()
+        {
+            return None;
+        }
+        self.toast
+            .is_some_and(|t| t.kind == ToastKind::Zoom)
+            .then(|| format!("{}: {}", tr("大小"), self.zoom_percent()))
+    }
+
     /// 左下角信息条平时的内容；没有要显示的就是 `None`。
     fn bar_text(&self) -> Option<String> {
         if self.error.is_some() || self.pic.is_none() {
@@ -102,6 +118,15 @@ impl App {
         let info = self.show_info || self.toast.is_some_and(|t| t.kind == ToastKind::Info);
         if info {
             return self.info_text();
+        }
+        // While annotating, zoom percentage shows as a top-left HUD badge so the
+        // bottom-left shortcut hint card never jumps vertically.
+        if self
+            .tool
+            .as_ref()
+            .is_some_and(super::tools::Tool::is_annotate)
+        {
+            return None;
         }
         self.toast
             .is_some_and(|t| t.kind == ToastKind::Zoom)
@@ -217,6 +242,12 @@ impl App {
         let band = self.band_look();
         let swatch = self.pick_swatch();
         let bar = self.bar();
+        let annotate_hud = self.annotate_zoom_hud();
+        let hud_y = if self.chrome.showing() && !self.edit_view {
+            self.toolbar_layout().bar_h + 6
+        } else {
+            6
+        };
         let notice = self.notice_content();
         let modal_content = self.modal_content();
         let hints_content = self.mode_hints_content();
@@ -587,6 +618,9 @@ impl App {
                 clearance,
                 hints_content.as_ref(),
             );
+            if let Some(hud) = &annotate_hud {
+                overlay::hud_badge(&mut canvas, &mut self.text, em, (6, hud_y), &[hud]);
+            }
         }
         let mut canvas = Canvas::with_theme(&mut buf, w, h, &theme);
         // 工具在画面上的叠加层（裁剪框、参考线……）跟着画面的坐标走；编辑视图里栏随后盖上来

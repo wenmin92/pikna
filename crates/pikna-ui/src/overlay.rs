@@ -92,6 +92,48 @@ pub fn chip_size(text: &mut Text, em: u32, s: &str) -> (i32, i32) {
     )
 }
 
+/// Paint a Snipaste-style high-contrast compact HUD badge (e.g. `大小: 120%` or
+/// two-line `大小: 100%` / `不透明度: 100%`) at `at` inside `c`, clamped to stay visible.
+pub fn hud_badge(c: &mut Canvas, text: &mut Text, em: u32, at: (i32, i32), lines: &[&str]) {
+    if lines.is_empty() || !text.available() || lines.iter().all(|l| l.is_empty()) {
+        return;
+    }
+    let tip_em = tooltip_em(em);
+    let lh = text.line_height(tip_em);
+    let pad_x = scaled(em, 0.45).max(6);
+    let pad_y = scaled(em, 0.22).max(3);
+    let line_gap = 2;
+    let widest = lines
+        .iter()
+        .map(|l| text.width(l, tip_em))
+        .max()
+        .unwrap_or(0);
+    let w = widest + 2 * pad_x;
+    let h = lines.len() as i32 * lh + (lines.len().saturating_sub(1) as i32) * line_gap + 2 * pad_y;
+    if w <= 0 || h <= 0 {
+        return;
+    }
+    let max_x = (c.w as i32 - w - 2).max(2);
+    let max_y = (c.h as i32 - h - 2).max(2);
+    let x = at.0.clamp(2, max_x);
+    let y = at.1.clamp(2, max_y);
+    let bg = 0xFFF9_F9F9; // theme: semantic
+    let edge = 0xFF9A_A0A6; // theme: semantic
+    let fg = 0xFF1E_1E1E; // theme: semantic
+    c.fill_round_rect(x, y, w as usize, h as usize, 2, bg);
+    c.stroke_round_rect(x, y, w as usize, h as usize, 2, 1, edge);
+    for (i, line) in lines.iter().enumerate() {
+        text.draw(
+            c,
+            x + pad_x,
+            y + pad_y + i as i32 * (lh + line_gap),
+            line,
+            tip_em,
+            fg,
+        );
+    }
+}
+
 /// 在 `(x, y)`（标签的左上角）画一枚小标签：圆角深底、浅色字，和信息条一个样子。
 /// 没有可用字体时什么也不画。
 pub fn chip(c: &mut Canvas, text: &mut Text, em: u32, x: i32, y: i32, s: &str) {
@@ -619,5 +661,35 @@ mod tests {
             tooltip(&mut c, &mut text, 14, anchor, "退出 (Esc)");
             assert!(lit(&buf) > 100);
         }
+    }
+
+    #[test]
+    fn hud_badge_renders_single_and_two_line_cards_clamped_in_canvas() {
+        let mut text = Text::new();
+        if !text.available() {
+            return;
+        }
+        let mut single = vec![0xFF20_2020u32; 220 * 120];
+        let mut c = Canvas::with_theme(&mut single, 220, 120, &DARK);
+        hud_badge(&mut c, &mut text, 14, (6, 6), &["大小: 120%"]);
+        assert!(single.contains(&0xFFF9_F9F9));
+        assert!(single.contains(&0xFF9A_A0A6));
+
+        let mut two = vec![0xFF20_2020u32; 220 * 120];
+        let mut c2 = Canvas::with_theme(&mut two, 220, 120, &DARK);
+        hud_badge(
+            &mut c2,
+            &mut text,
+            14,
+            (500, 500),
+            &["大小: 100%", "不透明度: 100%"],
+        );
+        assert!(two.contains(&0xFFF9_F9F9));
+
+        // Tiny canvas and empty input do not panic.
+        let mut tiny = vec![0u32; 8 * 8];
+        let mut ct = Canvas::with_theme(&mut tiny, 8, 8, &DARK);
+        hud_badge(&mut ct, &mut text, 14, (4, 4), &["大小: 120%"]);
+        hud_badge(&mut ct, &mut text, 14, (4, 4), &[]);
     }
 }

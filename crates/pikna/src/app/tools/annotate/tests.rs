@@ -748,3 +748,63 @@ fn v7_more_button_stays_neutral_action_mosaic_strip_width_and_compact_output_men
     assert_eq!(spec.wheel(1, 40, 14), Some(PopupAction::SetShadowPx(34)));
     assert_eq!(spec.wheel(2, 66, 14), Some(PopupAction::SetBorderPx(3)));
 }
+
+#[test]
+fn annotate_zoom_wheel_keys_and_hints_follow_snipaste() {
+    let mut tool = setup();
+
+    // Active tool: plain wheel consumes to step parameter; Ctrl+0/1 yield to host zoom;
+    // hint advertises Ctrl/Cmd+Wheel zoom.
+    assert!(tool.annotate_wheel_with(1.0, false));
+    assert!(tool
+        .annotate_canvas_event(form::Key::Char('0'), ctrl())
+        .is_none());
+    assert!(tool
+        .annotate_canvas_event(form::Key::Char('1'), ctrl())
+        .is_none());
+    let (_, active_hints) = tool.mode_hints().expect("active hints");
+    assert!(active_hints.iter().any(|h| h.label == tr("缩放视图")));
+    assert!(tool
+        .annotate_canvas_event(form::Key::Char('+'), no_mods())
+        .is_some());
+
+    // Deselected with no object selected: plain wheel and +/- yield to viewer zoom.
+    assert!(tool.annotate_canvas_key(form::Key::Char('0'), no_mods()));
+    assert!(!tool.annotate_wheel_with(1.0, false));
+    assert!(!tool.annotate_wheel_with(-1.0, true));
+    assert!(tool
+        .annotate_canvas_event(form::Key::Char('+'), no_mods())
+        .is_none());
+    assert!(tool
+        .annotate_canvas_event(form::Key::Char('='), no_mods())
+        .is_none());
+    assert!(tool
+        .annotate_canvas_event(form::Key::Char('-'), no_mods())
+        .is_none());
+    assert!(tool
+        .annotate_canvas_event(form::Key::Char('_'), no_mods())
+        .is_none());
+    let (_, idle_hints) = tool.mode_hints().expect("deselected hints");
+    assert!(idle_hints
+        .iter()
+        .any(|h| h.key == tr("滚轮") && h.label == tr("缩放视图")));
+
+    // Text editing: Ctrl + +/=/-/_/0/1 yield to viewer zoom.
+    assert!(tool.annotate_canvas_key(form::Key::Char('6'), no_mods()));
+    let view = View {
+        ox: 0.0,
+        oy: 0.0,
+        zoom: 1.0,
+    };
+    assert!(tool.canvas_press((40.0, 40.0), &view, 14, 1, false));
+    assert!(tool.annotate_wants_ime());
+    for ch in ['+', '=', '-', '_', '0', '1'] {
+        assert!(
+            tool.annotate_canvas_event(form::Key::Char(ch), ctrl())
+                .is_none(),
+            "Ctrl+{ch} should yield to host zoom during text editing"
+        );
+    }
+    let (_, text_hints) = tool.mode_hints().expect("text hints");
+    assert!(text_hints.iter().any(|h| h.label == tr("缩放视图")));
+}

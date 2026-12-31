@@ -1909,12 +1909,14 @@ impl State {
                 HintItem::new(format!("{mp}A/C/X/V"), tr("选择/剪贴")),
                 HintItem::new(format!("{mp}B/I/O/H"), tr("样式")),
                 HintItem::new(tr("[ ] / 滚轮"), tr("字号")),
+                HintItem::new(tr_fmt!("{mp}滚轮", mp = mp), tr("缩放视图")),
             ];
         }
         if self.session.active_tool().is_none() {
             return vec![
                 HintItem::new("1–9", tr("工具")),
                 HintItem::new(tr("点击标注"), tr("二次编辑")),
+                HintItem::new(tr("滚轮"), tr("缩放视图")),
                 HintItem::new("Alt", tr("像素放大镜")),
                 HintItem::new("Esc", tr("退出")),
             ];
@@ -1961,6 +1963,7 @@ impl State {
                 items.push(HintItem::new(tr("[ ] / 滚轮"), tr("粗细")));
             }
         }
+        items.push(HintItem::new(tr_fmt!("{mp}滚轮", mp = mp), tr("缩放视图")));
         items.push(HintItem::new("Alt", tr("像素放大镜")));
         items.push(HintItem::new(format!("{mp}Z/Y"), tr("撤销/重做")));
         items.push(HintItem::new("Esc", tr("退出")));
@@ -2000,6 +2003,7 @@ impl State {
         if self.session.text_editing() {
             if mods.ctrl && !mods.alt {
                 match key {
+                    K::Char('+' | '=' | '-' | '_' | '0' | '1') => return None,
                     K::Char('a') | K::Char('A') => {
                         self.session.text_select_all();
                         return Some(Event::None);
@@ -2108,15 +2112,6 @@ impl State {
         }
         if mods.ctrl {
             match key {
-                K::Char(c) if ('1'..='9').contains(&c) => {
-                    self.open_popup = None;
-                    let digit = c.to_digit(10).unwrap_or(1);
-                    if let Some(tool) = CoreTool::from_digit(digit) {
-                        self.session.set_tool_with_base(tool, &self.base);
-                        self.sync_form(form);
-                    }
-                    return Some(Event::None);
-                }
                 K::Char('z') | K::Char('Z') if mods.shift => {
                     self.session.clear_all();
                     self.sync_form(form);
@@ -2293,6 +2288,9 @@ impl State {
                 Some(Event::None)
             }
             K::Char('+') | K::Char('=') => {
+                if !self.session.has_selected() && self.session.active_tool().is_none() {
+                    return None;
+                }
                 if self.session.tool() == CoreTool::Counter && self.session.has_selected() {
                     self.session.adjust_selected_counter(1, &mut *self.raster);
                 } else if self.session.has_selected() {
@@ -2306,6 +2304,9 @@ impl State {
                 Some(Event::None)
             }
             K::Char('-') | K::Char('_') => {
+                if !self.session.has_selected() && self.session.active_tool().is_none() {
+                    return None;
+                }
                 if self.session.tool() == CoreTool::Counter && self.session.has_selected() {
                     self.session.adjust_selected_counter(-1, &mut *self.raster);
                 } else if self.session.has_selected() {

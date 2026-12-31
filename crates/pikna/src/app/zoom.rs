@@ -102,6 +102,7 @@ impl App {
         self.quality = Quality::Fast;
         self.view_pristine = false;
         self.toast(ToastKind::Zoom);
+        self.sync_tool_strip_anchor();
         // 窗口大小刚变，同步重绘以免闪烁
         self.redraw();
         self.schedule_hq();
@@ -244,5 +245,6 @@ impl App {
         // 不等系统补发的移动消息
         self.cursor.0 -= f64::from(x - old.x);
         self.cursor.1 -= f64::from(y - old.y);
+        self.sync_tool_strip_anchor();
     }
 }

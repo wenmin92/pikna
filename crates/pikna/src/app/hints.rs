@@ -97,7 +97,7 @@ impl App {
         {
             return None;
         }
-        let (title, items) = if let Some(tool) = &self.tool {
+        let (mut title, items) = if let Some(tool) = &self.tool {
             tool.mode_hints()?
         } else if self.picker {
             (
@@ -144,8 +144,19 @@ impl App {
             return None;
         };
 
+        let is_annotate = self
+            .tool
+            .as_ref()
+            .is_some_and(super::tools::Tool::is_annotate);
+        let zoom_pct = is_annotate.then(|| self.zoom_percent());
+        if let Some(pct) = &zoom_pct {
+            title = format!("{title} · {pct}");
+        }
         let toggle_label = if self.hints.collapsed {
-            tr("? 快捷键").into()
+            match &zoom_pct {
+                Some(pct) => format!("{} · {pct}", tr("? 快捷键")),
+                None => tr("? 快捷键").into(),
+            }
         } else {
             tr("? 隐藏").into()
         };

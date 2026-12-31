@@ -1001,7 +1001,11 @@ impl ApplicationHandler<UserEvent> for App {
             WindowEvent::Resized(_) => {
                 // 菜单是按旧的窗口大小摆的，窗口变了就收起来
                 self.close_popup();
-                self.on_resized()
+                self.on_resized();
+                self.sync_tool_strip_anchor();
+            }
+            WindowEvent::Moved(_) => {
+                self.sync_tool_strip_anchor();
             }
             // 切到别的窗口去了：菜单留在这里没人能操作，收起来；
             // 切走时 Alt 往往还按着（Alt+Tab），松开不会再发给本窗口，这次也不算“单按”
@@ -1013,6 +1017,7 @@ impl ApplicationHandler<UserEvent> for App {
                 self.clear_embedded_tip();
                 self.alt_tap.interrupted();
                 self.keys_down.reset();
+                self.mods = ModifiersState::empty();
                 // 拖着角、拖着框时被抢走了焦点：拖动到此为止（松开的消息收不到了）
                 self.finish_corner_resize();
                 self.cancel_band();

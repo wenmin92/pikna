@@ -62,8 +62,16 @@ const BORDER_MARK: u32 = 0xFFE5_3935;
 const DRAG_SLOP: f64 = 4.0;
 const DOUBLE_CLICK_SLOP: f64 = 4.0;
 const PIXELS_PER_NOTCH: f64 = 40.0;
+const HUD_DURATION: Duration = Duration::from_millis(1100);
 #[cfg(windows)]
 const WINDOW_LIMIT: u32 = 16_384;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PinHud {
+    Zoom,
+    Opacity,
+    Reset,
+}
 
 const MENU_ANNOTATE: u32 = 1;
 const MENU_SHOW_ANNO: u32 = 2;
@@ -246,6 +254,8 @@ impl Host {
                 (index, area),
                 icon.clone(),
                 self.proxy.clone(),
+                &mut self.text,
+                self.font_px,
             ) {
                 Ok(shown) => {
                     self.pins.insert(shown.window.id(), shown);
@@ -280,6 +290,8 @@ impl Host {
                 (base_idx + offset, area),
                 icon.clone(),
                 self.proxy.clone(),
+                &mut self.text,
+                self.font_px,
             ) {
                 self.pins.insert(shown.window.id(), shown);
             }
@@ -619,7 +631,7 @@ impl ApplicationHandler<PinEvent> for Host {
                     PinOutcome::NudgeCursor(dx, dy) => shown.nudge_cursor(dx, dy),
                 },
                 BarAction::Key(kev, mods) => {
-                    shown.mods = mods;
+                    shown.toolbar_mods = mods;
                     pin_act = shown.handle_key_event(&kev);
                 }
                 BarAction::Ime(ime) => shown.ime_event(ime),
@@ -633,6 +645,10 @@ impl ApplicationHandler<PinEvent> for Host {
                     shown.anno.right_click_bar_id(btn_id);
                 }
             }
+            if shown.repositioned {
+                shown.repositioned = false;
+                self.toolbar_reposition = true;
+            }
             self.toolbar_dirty = true;
             self.apply_pin_act(el, pin_id, pin_act);
             if self.pins.is_empty() {
@@ -644,12 +660,14 @@ impl ApplicationHandler<PinEvent> for Host {
         let Some(shown) = self.pins.get_mut(&id) else {
             return;
         };
+        shown.toolbar_mods = self.toolbar.mods();
         let moved_or_resized = matches!(event, WindowEvent::Moved(_) | WindowEvent::Resized(_));
         shown.a11y.process_event(&shown.window, &event);
-        let act = shown.handle(event, &self.options);
+        let act = shown.handle(event, &self.options, &mut self.text, self.font_px);
         if self.active_anno == Some(id) {
             self.toolbar_dirty = true;
-            if moved_or_resized {
+            if moved_or_resized || shown.repositioned {
+                shown.repositioned = false;
                 self.toolbar_reposition = true;
             }
         }
@@ -676,9 +694,20 @@ impl ApplicationHandler<PinEvent> for Host {
     }
 
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
+        let now = Instant::now();
+        let mut hud_due: Option<Instant> = None;
+        for shown in self.pins.values_mut() {
+            if let Some((_, until)) = shown.hud {
+                if now >= until {
+                    shown.hud = None;
+                    shown.window.request_redraw();
+                } else {
+                    hud_due = Some(hud_due.map_or(until, |cur| cur.min(until)));
+                }
+            }
+        }
         if let Some(pin_id) = self.active_anno {
             if let Some(shown) = self.pins.get_mut(&pin_id) {
-                let now = Instant::now();
                 if self.toolbar.tick_timers(now, &mut shown.anno) {
                     self.toolbar_dirty = true;
                 }
@@ -699,7 +728,11 @@ impl ApplicationHandler<PinEvent> for Host {
                 }
             }
         }
-        if let Some(due) = self.toolbar.next_deadline() {
+        let next = match (self.toolbar.next_deadline(), hud_due) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
+        if let Some(due) = next {
             el.set_control_flow(ControlFlow::WaitUntil(due));
         } else {
             el.set_control_flow(ControlFlow::Wait);
@@ -764,6 +797,7 @@ fn attributes(
     attrs
 }
 
+#[allow(clippy::too_many_arguments)]
 fn open_one(
     el: &ActiveEventLoop,
     context: &Context<OwnedDisplayHandle>,
@@ -772,6 +806,8 @@ fn open_one(
     place: (usize, Rect),
     icon: Option<Icon>,
     proxy: winit::event_loop::EventLoopProxy<PinEvent>,
+    text: &mut Text,
+    font_px: u32,
 ) -> Result<Shown, String> {
     let (index, area) = place;
     let natural = (pin.bitmap.w, pin.bitmap.h);
@@ -820,6 +856,7 @@ fn open_one(
         on_top: options.on_top,
         focused: false,
         mods: ModifiersState::empty(),
+        toolbar_mods: ModifiersState::empty(),
         cursor: (0.0, 0.0),
         press: None,
         moving: None,
@@ -829,9 +866,11 @@ fn open_one(
         space_held: false,
         space_used: false,
         last_edit_was_dihedral: false,
+        repositioned: false,
+        hud: None,
         undo: super::undo::Undo::new(),
     };
-    shown.paint(options.border);
+    shown.paint(options.border, text, font_px);
     shown.window.set_visible(true);
     shown.restyle();
     if crate::a11y::HOST_ACTIVE {
@@ -860,6 +899,7 @@ struct Shown {
     on_top: bool,
     focused: bool,
     mods: ModifiersState,
+    toolbar_mods: ModifiersState,
     cursor: (f64, f64),
     press: Option<(f64, f64)>,
     moving: Option<(f64, f64)>,
@@ -869,10 +909,20 @@ struct Shown {
     space_held: bool,
     space_used: bool,
     last_edit_was_dihedral: bool,
+    repositioned: bool,
+    hud: Option<(PinHud, Instant)>,
     undo: super::undo::Undo,
 }
 
 impl Shown {
+    fn effective_mods(&self) -> ModifiersState {
+        self.mods | self.toolbar_mods
+    }
+
+    fn show_hud(&mut self, kind: PinHud) {
+        self.hud = Some((kind, Instant::now() + HUD_DURATION));
+        self.window.request_redraw();
+    }
     fn natural(&self) -> (usize, usize) {
         (self.clean_base.w, self.clean_base.h)
     }
@@ -919,6 +969,9 @@ impl Shown {
         self.moving = None;
         self.sync_ime();
         self.update_cursor();
+        if (self.effective_zoom() - 1.0).abs() > 1e-3 {
+            self.show_hud(PinHud::Zoom);
+        }
         self.window.request_redraw();
     }
 
@@ -931,6 +984,9 @@ impl Shown {
         self.rebuild_shown();
         self.sync_ime();
         self.update_cursor();
+        if (self.effective_zoom() - 1.0).abs() > 1e-3 {
+            self.show_hud(PinHud::Zoom);
+        }
         self.window.request_redraw();
     }
 
@@ -944,6 +1000,9 @@ impl Shown {
         self.rebuild_shown();
         self.sync_ime();
         self.update_cursor();
+        if (self.effective_zoom() - 1.0).abs() > 1e-3 {
+            self.show_hud(PinHud::Zoom);
+        }
         self.window.request_redraw();
     }
 
@@ -955,15 +1014,22 @@ impl Shown {
         };
     }
 
-    fn handle(&mut self, event: WindowEvent, options: &Options) -> Act {
+    fn handle(
+        &mut self,
+        event: WindowEvent,
+        options: &Options,
+        text: &mut Text,
+        font_px: u32,
+    ) -> Act {
         match event {
             WindowEvent::CloseRequested => return Act::Close,
-            WindowEvent::RedrawRequested => self.paint(options.border),
+            WindowEvent::RedrawRequested => self.paint(options.border, text, font_px),
             WindowEvent::Resized(_) => self.window.request_redraw(),
             WindowEvent::Focused(focused) => {
                 self.focused = focused;
                 if !focused {
                     self.space_held = false;
+                    self.mods = ModifiersState::empty();
                 }
                 self.window.request_redraw();
             }
@@ -977,11 +1043,9 @@ impl Shown {
             WindowEvent::ModifiersChanged(mods) => {
                 self.mods = mods.state();
                 if self.annotating {
-                    self.anno.set_live_mods(
-                        self.mods.alt_key(),
-                        self.mods.shift_key(),
-                        self.space_held,
-                    );
+                    let eff = self.effective_mods();
+                    self.anno
+                        .set_live_mods(eff.alt_key(), eff.shift_key(), self.space_held);
                     self.window.request_redraw();
                 }
             }
@@ -992,7 +1056,7 @@ impl Shown {
             WindowEvent::MouseWheel { delta, .. } => self.wheel(delta),
             WindowEvent::Touch(contact) => {
                 for event in touch::as_mouse(&contact, &mut self.touch) {
-                    let act = self.handle(event, options);
+                    let act = self.handle(event, options, text, font_px);
                     if !matches!(act, Act::Stay) {
                         return act;
                     }
@@ -1224,26 +1288,6 @@ impl Shown {
 
     fn pointer_moved(&mut self, at: (f64, f64)) {
         self.cursor = at;
-        if self.annotating {
-            if self.space_held && self.anno.dragging() {
-                self.space_used = true;
-            }
-            let view = self.view();
-            let mods = GestureMods {
-                shift: self.mods.shift_key(),
-                ctrl: self.mods.control_key() || self.mods.super_key(),
-                space: self.space_held,
-            };
-            self.anno
-                .set_live_mods(self.mods.alt_key(), self.mods.shift_key(), self.space_held);
-            self.anno.drag_to(at, &view, mods);
-            let icon = self.anno.cursor(at, &view);
-            self.window.set_cursor(icon);
-            if self.anno.dragging() || self.anno.ring_visible() {
-                self.window.request_redraw();
-            }
-            return;
-        }
         if let Some(grab) = self.moving {
             self.follow(at, grab);
             return;
@@ -1252,12 +1296,40 @@ impl Shown {
             if dist(from, at) > DRAG_SLOP {
                 self.press = None;
                 self.last_click = None;
+                if self.annotating && self.space_held {
+                    self.space_used = true;
+                }
                 if cfg!(windows) && self.touch.is_down() {
                     self.moving = Some(from);
                     self.follow(at, from);
                 } else {
                     let _ = self.window.drag_window();
                 }
+            }
+            return;
+        }
+        if self.annotating {
+            if self.space_held && self.anno.dragging() {
+                self.space_used = true;
+            }
+            let view = self.view();
+            let eff = self.effective_mods();
+            let mods = GestureMods {
+                shift: eff.shift_key(),
+                ctrl: eff.control_key() || eff.super_key(),
+                space: self.space_held,
+            };
+            self.anno
+                .set_live_mods(eff.alt_key(), eff.shift_key(), self.space_held);
+            self.anno.drag_to(at, &view, mods);
+            let icon = if self.space_held && !self.anno.dragging() && !self.anno.wants_ime() {
+                winit::window::CursorIcon::Grab
+            } else {
+                self.anno.cursor(at, &view)
+            };
+            self.window.set_cursor(icon);
+            if self.anno.dragging() || self.anno.ring_visible() {
+                self.window.request_redraw();
             }
         }
     }
@@ -1288,6 +1360,13 @@ impl Shown {
         if self.annotating {
             match (button, state) {
                 (MouseButton::Left, ElementState::Pressed) => {
+                    if self.space_held && !self.anno.wants_ime() {
+                        self.space_used = true;
+                        self.press = Some(self.cursor);
+                        self.moving = None;
+                        self.window.set_cursor(winit::window::CursorIcon::Grabbing);
+                        return Act::Stay;
+                    }
                     let now = Instant::now();
                     let interval = Duration::from_millis(platform::double_click_ms());
                     let double = self.last_click.take().is_some_and(|(t, from)| {
@@ -1297,16 +1376,24 @@ impl Shown {
                     let clicks = if double { 2 } else { 1 };
                     self.last_click = (!double).then_some((now, self.cursor));
                     let view = self.view();
+                    let eff = self.effective_mods();
                     let mods = GestureMods {
-                        shift: self.mods.shift_key(),
-                        ctrl: self.mods.control_key() || self.mods.super_key(),
+                        shift: eff.shift_key(),
+                        ctrl: eff.control_key() || eff.super_key(),
                         space: self.space_held,
                     };
-                    self.anno.press(self.cursor, &view, mods, clicks);
+                    if !self.anno.press(self.cursor, &view, mods, clicks) {
+                        self.press = Some(self.cursor);
+                        self.moving = None;
+                    }
                     self.sync_ime();
                     self.window.request_redraw();
                 }
                 (MouseButton::Left, ElementState::Released) => {
+                    if self.moving.take().is_some() || self.press.take().is_some() {
+                        self.update_cursor();
+                        return Act::Stay;
+                    }
                     self.anno.release();
                     self.window.request_redraw();
                 }
@@ -1409,13 +1496,17 @@ impl Shown {
             MouseScrollDelta::LineDelta(_, y) => f64::from(y),
             MouseScrollDelta::PixelDelta(p) => p.y / PIXELS_PER_NOTCH,
         };
-        let command = self.mods.control_key() || self.mods.super_key();
+        let eff = self.effective_mods();
+        let command = eff.control_key() || eff.super_key();
         if self.annotating {
             if command {
                 self.zoom_by(notches, self.cursor);
                 return;
             }
-            self.anno.wheel(notches, self.mods.shift_key());
+            if !self.anno.wheel(notches, eff.shift_key()) {
+                self.zoom_by(notches, self.cursor);
+                return;
+            }
             self.window.request_redraw();
             return;
         }
@@ -1467,12 +1558,15 @@ impl Shown {
         let _ = self
             .window
             .request_inner_size(PhysicalSize::new(new.0, new.1));
+        self.repositioned = true;
+        self.show_hud(PinHud::Zoom);
     }
 
     fn reset(&mut self, anchor: (f64, f64)) {
         self.zoom_to(1.0, anchor);
         self.opacity = 100;
         self.apply_opacity();
+        self.show_hud(PinHud::Reset);
     }
 
     fn toggle_thumbnail(&mut self, anchor: (f64, f64)) {
@@ -1501,6 +1595,7 @@ impl Shown {
     fn change_opacity(&mut self, steps: i32) {
         self.opacity = geom::step_opacity(self.opacity, steps);
         self.apply_opacity();
+        self.show_hud(PinHud::Opacity);
     }
 
     fn apply_opacity(&self) {
@@ -1589,7 +1684,7 @@ impl Shown {
         }
     }
 
-    fn paint(&mut self, border: bool) {
+    fn paint(&mut self, border: bool, text: &mut Text, font_px: u32) {
         let size = self.window.inner_size();
         let (Some(w), Some(h)) = (NonZeroU32::new(size.width), NonZeroU32::new(size.height)) else {
             return;
@@ -1635,6 +1730,35 @@ impl Shown {
                     PhysicalPosition::new(rect.x, rect.y),
                     PhysicalSize::new(rect.w.max(1) as u32, rect.h.max(1) as u32),
                 );
+            }
+        }
+        if let Some((kind, until)) = self.hud {
+            if Instant::now() < until {
+                let em = (f64::from(font_px) * self.window.scale_factor())
+                    .round()
+                    .max(10.0) as u32;
+                let zoom_line = format!("{}: {}%", tr("大小"), (zoom * 100.0).round());
+                let opac_line = format!("{}: {}%", tr("不透明度"), self.opacity);
+                let mut c = Canvas::with_theme(&mut buf, w, h, &theme::DARK);
+                match kind {
+                    PinHud::Zoom => {
+                        crate::ui::overlay::hud_badge(&mut c, text, em, (4, 4), &[&zoom_line]);
+                    }
+                    PinHud::Opacity => {
+                        crate::ui::overlay::hud_badge(&mut c, text, em, (4, 4), &[&opac_line]);
+                    }
+                    PinHud::Reset => {
+                        crate::ui::overlay::hud_badge(
+                            &mut c,
+                            text,
+                            em,
+                            (4, 4),
+                            &[&zoom_line, &opac_line],
+                        );
+                    }
+                }
+            } else {
+                self.hud = None;
             }
         }
         if border {

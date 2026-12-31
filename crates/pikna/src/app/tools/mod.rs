@@ -759,13 +759,19 @@ impl Tool {
         }
     }
 
+    /// Whether this tool is the Snipaste-aligned annotation strip.
+    pub(in crate::app) fn is_annotate(&self) -> bool {
+        matches!(self.state, State::Annotate(_))
+    }
+
     /// Wheel handler supporting `Shift+Wheel` symmetric scaling of the selected annotation.
+    /// Returns `false` when the annotation tool is deselected with no object selected so the
+    /// canvas wheel yields back to viewer zoom.
     pub(super) fn annotate_wheel_with(&mut self, steps: f64, shift: bool) -> bool {
         let State::Annotate(state) = &mut self.state else {
             return false;
         };
-        state.wheel_with(steps, shift, &mut self.form);
-        true
+        state.wheel_with(steps, shift, &mut self.form)
     }
 
     /// Hover-open/close state for the `⋮` OutputMenu popup.

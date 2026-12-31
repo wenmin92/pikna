@@ -128,6 +128,8 @@ pub(in crate::app) struct ToolWindow {
     sub_win: Option<ToolSubWindow>,
     /// Drag-from-anywhere state moving Row 1 + Row 2 as a locked unit.
     strip_drag: Option<StripDrag>,
+    /// Whether the user manually dragged the annotation strip away from its default anchor.
+    strip_user_moved: bool,
     /// Interactive floating visual popup (dropdown menu, corner radius, 2D color picker, `⋮`).
     popup: Option<ToolPopup>,
     /// Accessibility tree host for this window. A no-op where the platform adapters
@@ -141,9 +143,9 @@ impl ToolWindow {
         self.keys.contains_code(winit::keyboard::KeyCode::Space)
     }
 
-    /// Whether Ctrl/Cmd is currently held inside the independent tool window.
-    pub(in crate::app) fn ctrl_held(&self) -> bool {
-        self.mods.control_key() || self.mods.super_key()
+    /// Modifier state last observed by the independent tool window.
+    pub(in crate::app) fn mods(&self) -> ModifiersState {
+        self.mods
     }
 }
 
@@ -327,6 +329,7 @@ impl App {
             more_close_at: None,
             sub_win: None,
             strip_drag: None,
+            strip_user_moved: false,
             popup: None,
             a11y,
         });
@@ -513,6 +516,51 @@ impl App {
         }
     }
 
+    /// Keep a floating frameless annotation strip anchored beneath the main window after
+    /// zooming or moving, unless the user explicitly dragged the strip somewhere else.
+    pub(in crate::app) fn sync_tool_strip_anchor(&mut self) {
+        let is_strip = self
+            .tool
+            .as_ref()
+            .is_some_and(|t| t.wants_frameless() && t.form.is_strip());
+        if !is_strip {
+            return;
+        }
+        let Some(main) = self.window.as_ref() else {
+            return;
+        };
+        let Ok(at) = main.outer_position() else {
+            return;
+        };
+        let over = main.outer_size();
+        let area = platform::work_area(main.current_monitor());
+        let Some(win) = self.tool_win.as_mut() else {
+            return;
+        };
+        if win.strip_user_moved {
+            return;
+        }
+        let em = text_px(self.font_px, main.scale_factor());
+        let gap = (em / 2).max(4);
+        let mine = win.window.outer_size();
+        let stack_h = mine.height
+            + win
+                .sub_win
+                .as_ref()
+                .filter(|s| s.visible)
+                .map_or(0, |s| 2 + s.size.1);
+        let (x, y) = room::tool_strip_pos(
+            ((over.width, over.height), (at.x, at.y)),
+            (mine.width, stack_h),
+            gap,
+            area,
+        );
+        let clamped = room::clamp_inside((x, y), (mine.width, mine.height), area);
+        win.window
+            .set_outer_position(PhysicalPosition::new(clamped.0, clamped.1));
+        self.reposition_tool_sub_window();
+    }
+
     fn redraw_tool_sub_window(&mut self) {
         let theme = *self.theme();
         let font_px = self.font_px;
@@ -554,6 +602,7 @@ impl App {
             WindowEvent::Focused(false) => {
                 if let Some(win) = self.tool_win.as_mut() {
                     win.keys.reset();
+                    win.mods = ModifiersState::empty();
                 }
                 if let Some(sub_form) = self.tool.as_mut().and_then(|t| t.annotate_sub_form_mut()) {
                     sub_form.cancel_drag();
@@ -824,6 +873,7 @@ impl App {
             if !d.engaged && (dx.abs() >= 5 || dy.abs() >= 5) {
                 d.engaged = true;
                 newly_engaged = true;
+                win.strip_user_moved = true;
             }
             win.strip_drag = Some(d);
             if !d.engaged {
@@ -1681,6 +1731,7 @@ impl App {
             WindowEvent::Focused(false) => {
                 if let Some(win) = self.tool_win.as_mut() {
                     win.keys.reset();
+                    win.mods = ModifiersState::empty();
                 }
                 if let Some(tool) = self.tool.as_mut() {
                     tool.form.cancel_drag();

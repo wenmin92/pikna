@@ -295,6 +295,11 @@ impl PinToolbar {
         self.mods.control_key() || self.mods.super_key()
     }
 
+    /// Last modifier state observed by any floating Pin toolbar surface.
+    pub fn mods(&self) -> ModifiersState {
+        self.mods
+    }
+
     /// Ensure the toolbar matches the active Pin window's position, tool sub-bar, and popup.
     #[allow(clippy::too_many_arguments)]
     pub fn sync(
@@ -635,6 +640,7 @@ impl PinToolbar {
     ) -> BarAction {
         match event {
             WindowEvent::Focused(false) => {
+                self.mods = ModifiersState::empty();
                 if from_sub {
                     if let Some(f) = anno.sub_form_mut() {
                         f.cancel_drag();

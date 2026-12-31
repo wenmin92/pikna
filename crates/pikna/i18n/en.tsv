@@ -2864,3 +2864,6 @@ curl 出了错（退出码 {code}）	curl failed (exit code {code})
 标注图元类型无效	Invalid annotation primitive kind
 标注场景不全：{}	Incomplete annotation scene: {}
 标注场景太大或无效	Annotation scene is too large or invalid
+滚轮	Wheel
+{mp}滚轮	{mp}Wheel
+缩放视图	Zoom

@@ -73,7 +73,7 @@ pub fn command_for(key: &Key<&str>, mods: ModifiersState, marking: bool) -> Opti
                 "-" | "_" if !mods.alt_key() => Some(Cmd::Zoom(-1.0)),
                 // 标注模式里 1–9 是选工具，0 仍是回到 100%；不在模式里 0 与 1 都是回到 100%
                 "0" if !mods.alt_key() => Some(Cmd::ActualSize),
-                "1" if !mods.alt_key() && !marking => Some(Cmd::ActualSize),
+                "1" if !mods.alt_key() && (!marking || command) => Some(Cmd::ActualSize),
                 "c" if command && !mods.alt_key() => Some(Cmd::Copy),
                 "w" if command && !mods.alt_key() => Some(Cmd::Close),
                 "z" if command && !mods.alt_key() && !shift => Some(Cmd::Undo),

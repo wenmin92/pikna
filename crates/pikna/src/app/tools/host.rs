@@ -192,6 +192,9 @@ impl App {
         self.make_room_for_tool();
         self.pump_estimate();
         self.pump_ocr();
+        if kind == ToolKind::Annotate && (self.view.zoom - 1.0).abs() > 1e-3 {
+            self.toast(crate::app::ToastKind::Zoom);
+        }
         self.request_redraw();
     }
 
@@ -358,6 +361,7 @@ impl App {
             return;
         }
         let Some(k) = form_key(key) else { return };
+        let raw_mods = mods;
         let mods = form_mods(
             mods.shift_key(),
             mods.control_key(),
@@ -401,6 +405,47 @@ impl App {
                 self.request_redraw();
             }
             return;
+        }
+        // Forward viewer zoom/pan shortcuts while annotating (e.g. Ctrl++/-/0/1, deselected +/-).
+        if tool.is_annotate() {
+            let zoom_action = Trigger::from_key(key, keymap::Mods::from(raw_mods))
+                .and_then(|trigger| self.keymap.get(&trigger))
+                .filter(|action| {
+                    matches!(
+                        action,
+                        Action::ZoomIn
+                            | Action::ZoomOut
+                            | Action::Fit
+                            | Action::Actual
+                            | Action::FitWidth
+                            | Action::FitHeight
+                            | Action::Fill
+                            | Action::PanLeft
+                            | Action::PanRight
+                            | Action::PanUp
+                            | Action::PanDown
+                            | Action::PanToLeft
+                            | Action::PanToRight
+                            | Action::PanToTop
+                            | Action::PanToBottom
+                            | Action::ZoomTo(_)
+                    )
+                })
+                .or(if mods.ctrl && !mods.alt {
+                    match k {
+                        form::Key::Char('+' | '=') => Some(Action::ZoomIn),
+                        form::Key::Char('-' | '_') => Some(Action::ZoomOut),
+                        form::Key::Char('0') => Some(Action::Fit),
+                        form::Key::Char('1') => Some(Action::Actual),
+                        _ => None,
+                    }
+                } else {
+                    None
+                });
+            if let Some(action) = zoom_action {
+                self.queued_run = Some(action);
+                return;
+            }
         }
         match tool.form.key_with(k, mods, &mut clipboard) {
             Ok(ev) => self.tool_event(ev),
@@ -487,7 +532,7 @@ impl App {
         })
     }
 
-    fn space_held(&self) -> bool {
+    pub(in super::super) fn space_held(&self) -> bool {
         self.keys_down
             .contains_code(winit::keyboard::KeyCode::Space)
             || self
@@ -526,15 +571,16 @@ impl App {
             self.set_cursor_icon(CursorIcon::Default);
             return false;
         }
+        let eff = self.effective_mods();
         let (p, view, em, shift, ctrl, space) = (
             self.cursor,
             self.view,
             self.em(),
-            self.mods.shift_key(),
-            self.mods.control_key() || self.mods.super_key(),
+            eff.shift_key(),
+            eff.control_key() || eff.super_key(),
             self.space_held(),
         );
-        let alt = self.mods.alt_key();
+        let alt = eff.alt_key();
         let Some(tool) = self.tool.as_mut() else {
             return false;
         };
@@ -545,7 +591,11 @@ impl App {
             &view,
             crate::annotate::GestureMods { shift, ctrl, space },
         );
-        let icon = tool.cursor(p, &view, em);
+        let icon = if tool.is_annotate() && space && !dragging && !tool.annotate_wants_ime() {
+            CursorIcon::Grab
+        } else {
+            tool.cursor(p, &view, em)
+        };
         self.set_cursor_icon(icon);
         self.request_redraw();
         dragging
@@ -604,9 +654,10 @@ impl App {
         let clicks = self
             .canvas_clicks
             .press(Instant::now(), self.cursor, interval);
-        let alt = self.mods.alt_key();
-        let shift = self.mods.shift_key();
-        let ctrl = self.mods.control_key() || self.mods.super_key();
+        let eff = self.effective_mods();
+        let alt = eff.alt_key();
+        let shift = eff.shift_key();
+        let ctrl = eff.control_key() || eff.super_key();
         let space = self.space_held();
         let Some(tool) = self.tool.as_mut() else {
             return false;
@@ -673,12 +724,8 @@ impl App {
     }
 
     pub(in crate::app) fn tool_event(&mut self, ev: Event) {
-        let ctrl_held = self.mods.control_key()
-            || self.mods.super_key()
-            || self
-                .tool_win
-                .as_ref()
-                .is_some_and(tool_window::ToolWindow::ctrl_held);
+        let eff = self.effective_mods();
+        let ctrl_held = eff.control_key() || eff.super_key();
         let Some(tool) = self.tool.as_mut() else {
             return;
         };

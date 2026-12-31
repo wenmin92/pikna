@@ -153,9 +153,19 @@ impl App {
         toolbar::layout_for(self.toolbar_bar(), width as i32, self.em())
     }
 
+    /// Combined modifier state across the main window and any focused floating tool shell,
+    /// so `Ctrl+Wheel` / `Shift+Wheel` on the canvas stay accurate when the toolbar owns focus.
+    pub(in crate::app) fn effective_mods(&self) -> winit::keyboard::ModifiersState {
+        self.mods
+            | self
+                .tool_win
+                .as_ref()
+                .map_or(winit::keyboard::ModifiersState::empty(), |w| w.mods())
+    }
+
     /// 此刻按着的修饰键。
     pub(super) fn held(&self) -> Mods {
-        Mods::from(self.mods)
+        Mods::from(self.effective_mods())
     }
 
     pub(super) fn on_cursor_moved(&mut self, pos: (f64, f64)) {
@@ -452,6 +462,19 @@ impl App {
         if self.hints_pressed() {
             return;
         }
+        // Hold Space while annotating to pan the canvas with left-drag without drawing.
+        if self.tool.as_ref().is_some_and(Tool::is_annotate)
+            && self.space_held()
+            && !self.tool_wants_text()
+            && !self.over_frame(self.cursor)
+        {
+            self.drag = Drag::Panning {
+                button: Button::Left,
+                last: self.cursor,
+            };
+            self.set_cursor_icon(winit::window::CursorIcon::Grabbing);
+            return;
+        }
         // 画面上的编辑交互（裁剪框）
         if self.tool_canvas_pressed() {
             return;
@@ -486,6 +509,24 @@ impl App {
         // 拖角的系统循环结束时，Windows 会补发这一下松开：拖完了
         if self.resizing.is_some() {
             self.finish_corner_resize();
+            return;
+        }
+        if matches!(
+            self.drag,
+            Drag::Panning {
+                button: Button::Left,
+                ..
+            }
+        ) {
+            self.drag_button_released(el, Button::Left);
+            if self.tool.as_ref().is_some_and(Tool::is_annotate) {
+                let icon = if self.space_held() && !self.tool_wants_text() {
+                    winit::window::CursorIcon::Grab
+                } else {
+                    winit::window::CursorIcon::Default
+                };
+                self.set_cursor_icon(icon);
+            }
             return;
         }
         if self.tool_released() || self.divider_released() || self.nav_released(Button::Left) {
